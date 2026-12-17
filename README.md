@@ -18,11 +18,10 @@ Check (no sudo, changes nothing):
 curl -sL andrewschreiber.github.io/scripts/uscwoap | sh
 ```
 
-Protect a SIP-off Mac (same command with `sudo`; sets one persistent launchd disable override,
-installs nothing, safe to re-run):
+Protect a SIP-off Mac (sets one persistent launchd disable override, installs nothing, safe to re-run):
 ```
-curl -sL andrewschreiber.github.io/scripts/uscwoap | sudo sh
+curl -sL andrewschreiber.github.io/scripts/uscwoap | sudo sh -s protect
 ```
 
-Undo: `curl -sL andrewschreiber.github.io/scripts/uscwoap | sudo sh -s -- --unpersist`. Help: `--help`.
-On a SIP-on Mac it refuses and tells you to update. No network calls, no telemetry. Source: [`uscwoap`](uscwoap).
+Undo: `… | sudo sh -s unprotect`. Help: `… | sh -s help`. On a SIP-on Mac `protect` refuses and tells you
+to update. No network calls, no telemetry. Source: [`uscwoap`](uscwoap).

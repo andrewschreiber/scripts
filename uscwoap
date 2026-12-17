@@ -18,17 +18,16 @@
 #   plist from disk, so from the first instant of every boot there is nothing to kickstart.
 #   No background daemon is needed to win a timing race, because there is no race.
 #
-# Usage:
-#   sh shield.sh                   check only: no root needed, changes nothing
-#   sudo sh shield.sh              protect: set the persistent disable override, unload, verify
-#                                  (safe to re-run; same as --persist)
-#   sudo sh shield.sh --unpersist  re-enable the daemon (UNDOES protection; re-arms the bug)
-#   sudo sh shield.sh --check      check only, as root   (--verify: verify, change nothing)
-# Piped from a URL:  curl -fsSL URL | sh  to check,  curl -fsSL URL | sudo sh  to protect,
-#                    curl -fsSL URL | sudo sh -s -- --unpersist  to undo.
+# Usage:  sh shield.sh [check | protect | unprotect | help | version]
+#   check       report exposure; changes nothing, needs no root (the default)
+#   protect     set the persistent disable override, unload the daemon, verify (root; safe to re-run)
+#   unprotect   remove the override (root; UNDOES protection and re-arms the bug)
+# Piped from a URL:  curl -fsSL URL | sh                     check
+#                    curl -fsSL URL | sudo sh -s protect     protect
+#                    curl -fsSL URL | sudo sh -s unprotect   undo
 #
 # No network calls, no telemetry, nothing phones home. The only change it makes is the launchd
-# disable override for com.apple.xpc.uscwoap; --unpersist reverses it.
+# disable override for com.apple.xpc.uscwoap; unprotect reverses it.
 #
 # Exit codes: 0 = patched, protected, or action succeeded; 1 = usage/runtime error;
 #             2 = exposed (check) or verification failed; 3 = refused (SIP enabled).
@@ -38,7 +37,7 @@ umask 022
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 
-SHIELD_VERSION=2.1.0
+SHIELD_VERSION=3.0.0
 # Optional: the public raw URL of this script, so check mode can print a copy-paste curl
 # command when run via a pipe. Printed only; never fetched.
 SHIELD_URL='https://andrewschreiber.github.io/scripts/uscwoap'
@@ -64,27 +63,20 @@ banner() {
 	say ""
 }
 
-# The root command for this same script, without downloading anything else. $1 is an optional
-# flag; --persist is what root runs by default, so it is left out.
+# The root command that runs this same script with command $1, without downloading anything else.
 self_cmd() {
-	_flag=${1:-}
-	[ "$_flag" = --persist ] && _flag=''
 	case ${0##*/} in
 	sh | bash | dash | zsh | ksh | -sh | -bash) _self='' ;;
 	*) if [ -f "$0" ]; then _self=$0; else _self=''; fi ;;
 	esac
 	if [ -n "$_self" ]; then
 		_dir=$(cd "$(dirname "$_self")" 2>/dev/null && pwd -P) || _dir=$(dirname "$_self")
-		printf "sudo sh '%s/%s'%s" "$_dir" "${_self##*/}" "${_flag:+ $_flag}"
+		printf "sudo sh '%s/%s' %s" "$_dir" "${_self##*/}" "$1"
 		return
 	fi
 	_url=$SHIELD_URL
 	[ -n "$_url" ] || _url='<the URL you got this script from>'
-	if [ -n "$_flag" ]; then
-		printf 'curl -fsSL %s | sudo sh -s -- %s' "$_url" "$_flag"
-	else
-		printf 'curl -fsSL %s | sudo sh' "$_url"
-	fi
+	printf 'curl -fsSL %s | sudo sh -s %s' "$_url" "$1"
 }
 
 need_root() {
@@ -308,7 +300,7 @@ do_check() {
 		say "launchd will not load it at the next boot, so there is nothing for any local user to kickstart."
 	elif [ "$_dis" = yes ] && [ "$_ld" = no ]; then
 		say "Verdict: PROTECTED THIS BOOT, but the override is not confirmed on disk, so it may not survive a"
-		say "reboot. Run --persist to set it durably."
+		say "reboot. Run protect to set it durably."
 		_rc=2
 	elif [ "$_ld" = yes ]; then
 		say "Verdict: EXPOSED. Any local user can kickstart a root shell right now."
@@ -320,11 +312,11 @@ do_check() {
 	[ "$_sip" = disabled ] || say "(SIP state is '$_sip'. Protecting will first test that bootout actually works.)"
 	say ""
 	if [ "$_rc" -eq 0 ]; then
-		say "Re-verify (safe to re-run):  $(self_cmd)"
+		say "Re-verify (safe to re-run):  $(self_cmd protect)"
 	else
-		say "Protect this Mac:  $(self_cmd)"
+		say "Protect this Mac:  $(self_cmd protect)"
 	fi
-	say "Then update to macOS 27.2+ (the real fix). Undo:  $(self_cmd --unpersist)"
+	say "Then update to macOS 27.2+ (the real fix). Undo:  $(self_cmd unprotect)"
 	return $_rc
 }
 
@@ -336,8 +328,8 @@ refuse_sip_on() {
 	exit 3
 }
 
-do_persist() {
-	need_root --persist
+do_protect() {
+	need_root protect
 	banner
 	if ! target_present; then
 		say "Not vulnerable: $TARGET_PLIST is absent (patched, macOS 27.2+). Nothing to do."
@@ -364,7 +356,7 @@ do_persist() {
 		say ""
 		say "DONE: $TARGET is disabled and unloaded. On a SIP-off Mac the override survives reboot, so"
 		say "launchd will not load the daemon again and there is nothing to kickstart. Nothing was installed."
-		say "Reminder: the real fix is updating to macOS 27.2 or later. To undo: $(self_cmd --unpersist)"
+		say "Reminder: the real fix is updating to macOS 27.2 or later. To undo: $(self_cmd unprotect)"
 		return 0
 	fi
 	say ""
@@ -372,81 +364,39 @@ do_persist() {
 	return 2
 }
 
-do_unpersist() {
-	need_root --unpersist
+do_unprotect() {
+	need_root unprotect
 	banner
 	if ! target_present; then
 		say "The target daemon is gone (patched), so there is no override that matters. Nothing to do."
-		return 0
-	fi
-	if [ "$KEEP_DISABLED" = 1 ]; then
-		say "--keep-disabled: leaving $TARGET disabled. Nothing changed."
 		return 0
 	fi
 	"$LAUNCHCTL" enable "system/$TARGET" </dev/null || warn "launchctl enable failed"
 	say "Removed the disable override: $TARGET is ENABLED again."
 	say "WARNING: this re-arms the vulnerability. The daemon will be loadable at the next boot and any local"
 	say "user could kickstart a root shell. Only do this on a Mac already running macOS 27.2 or later."
-	say "To re-protect: $(self_cmd)"
+	say "To re-protect: $(self_cmd protect)"
 	return 0
-}
-
-do_verify() {
-	need_root --verify
-	banner
-	if ! target_present; then
-		say "Not vulnerable: $TARGET_PLIST is absent (patched). Nothing to verify."
-		return 0
-	fi
-	if verify; then return 0; fi
-	return 2
 }
 
 usage() {
 	if [ -f "$0" ] && grep -q 'uscwoap-shield' "$0" 2>/dev/null; then
 		sed -n '2,/^$/s/^# \{0,1\}//p' "$0"
 	else
-		say "usage: shield.sh [--persist | --verify | --unpersist [--keep-disabled]]"
+		say "usage: sh shield.sh [check | protect | unprotect | help | version]"
 	fi
 }
 
 # ---------------------------------------------------------------------------------------------
-# main
+# main: one command, default check
 # ---------------------------------------------------------------------------------------------
-MODE=check
-EXPLICIT_CHECK=0
-KEEP_DISABLED=0
-set_mode() {
-	[ "$MODE" = check ] || die "choose only one of --persist, --verify, --unpersist"
-	MODE=$1
-}
-while [ $# -gt 0 ]; do
-	case $1 in
-	--persist) set_mode persist ;;
-	--verify) set_mode verify ;;
-	--unpersist) set_mode unpersist ;;
-	--keep-disabled) KEEP_DISABLED=1 ;;
-	--check) EXPLICIT_CHECK=1 ;;
-	-h | --help)
-		usage
-		exit 0
-		;;
-	--version)
-		say "uscwoap-shield $SHIELD_VERSION"
-		exit 0
-		;;
-	*) die "unknown option: $1 (try --help)" ;;
-	esac
-	shift
-done
-[ "$KEEP_DISABLED" = 1 ] && [ "$MODE" != unpersist ] && die "--keep-disabled only applies to --unpersist"
-# As root with no mode, protect: "curl … | sh" checks, "curl … | sudo sh" protects.
-if [ "$MODE" = check ] && [ "$EXPLICIT_CHECK" = 0 ] && is_root; then MODE=persist; fi
-
-case $MODE in
+[ $# -le 1 ] || die "one command at a time: check, protect, unprotect, help, version"
+case ${1:-check} in
 check) do_check ;;
-persist) do_persist ;;
-verify) do_verify ;;
-unpersist) do_unpersist ;;
+protect) do_protect ;;
+unprotect) do_unprotect ;;
+help | -h | --help) usage ;;
+version | --version) say "uscwoap-shield $SHIELD_VERSION" ;;
+*) die "unknown command: $1 (use check, protect, unprotect, help, version)" ;;
 esac
 exit $?
